@@ -93,8 +93,6 @@ class JobLog(io.TextIOBase):
 
 def report_all():
     records = load_records(WORK_DEFAULT, SEED_DEFAULT, True)
-    if not records:
-        return [], [], []
     details, summary = build_report(list(records.values()))
     DETAILS_DEFAULT.parent.mkdir(parents=True, exist_ok=True)
     write_csv(DETAILS_DEFAULT, DETAIL_FIELDS, details)
