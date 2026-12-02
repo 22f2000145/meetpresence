@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Start the MeetPresence web interface.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+exec .venv/bin/python webapp.py "$@"

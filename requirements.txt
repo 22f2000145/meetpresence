@@ -1,0 +1,4 @@
+imageio-ffmpeg
+Pillow
+tesserocr
+yt-dlp[default]

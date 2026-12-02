@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# MeetPresence command line: paste a link, get the result.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+exec .venv/bin/python scan_link.py "$@"

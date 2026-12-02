@@ -1,0 +1,15 @@
+# Environment and build artifacts
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Local runtime state: scans, records, logs, binaries, OCR data
+logs/
+bin/
+tessdata/
+output/*
+!output/reviewed_batch_12.example.json
+
+# OS noise
+.DS_Store
