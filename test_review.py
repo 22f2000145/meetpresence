@@ -42,13 +42,32 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(review.clean_display_name("24DS3000094"), "")
         self.assertEqual(review.clean_display_name("email@example.com"), "")
         self.assertFalse(review.is_judge("Jaideep Singh"))
+        for ocr in ("Anand Se", "Anand Sy", "Carlton D", "Prasanna 5", "Mayank P"):
+            self.assertTrue(review.is_judge(ocr), ocr)
+        for student in ("Anand Sharma", "Prasanna Kumar", "Mayank Jain", "Anandita", "Biplab Biswas"):
+            self.assertFalse(review.is_judge(student), student)
 
-    def test_gaps_are_not_credited_and_threshold_is_strict(self):
+    def test_gaps_are_not_credited_and_threshold_is_five_minutes_inclusive(self):
+        self.assertEqual(review.THRESHOLD_SECONDS, 300)
         row, = review.sample_names(["Alex", *([""] * 322), "ALEX"], 3)
         self.assertEqual(row, observation("Alex", 3, 0, 969))
-        self.assertEqual(review.evidence(row), "sightings_over_15m_apart_only")
-        self.assertEqual(review.evidence(observation("Alex", 900, 0, 900)), "seen_but_threshold_not_shown")
-        self.assertEqual(review.evidence(observation("Alex", 900.5, 0, 1200)), "estimated_on_screen_over_15m")
+        self.assertEqual(review.evidence(row), "sightings_at_least_5m_apart_only")
+        self.assertEqual(review.evidence(observation("Alex", 299.9, 0, 299)), "seen_but_threshold_not_shown")
+        self.assertEqual(review.evidence(observation("Alex", 300, 0, 300)), "estimated_on_screen_at_least_5m")
+        self.assertEqual(review.evidence(observation("Alex", 900.5, 0, 1200)), "estimated_on_screen_at_least_5m")
+
+    def test_fractional_seconds_format_cleanly(self):
+        self.assertEqual(review.timestamp(0.0), "00:00:00")
+        self.assertEqual(review.timestamp(3725.6), "01:02:06")
+        source = review.parse_source("https://youtu.be/5VlLzRRk3H4", Path.cwd())
+        self.assertTrue(source.link(12.7).endswith("&t=13s"))
+
+    def test_csv_write_is_atomic_and_leaves_no_temp_files(self):
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp) / "out.csv"
+            review.write_csv(target, ("a", "b"), [{"a": "=1+1", "b": "x", "extra": "ignored"}])
+            self.assertEqual(target.read_bytes().decode("utf-8-sig"), "a,b\r\n'=1+1,x\r\n")
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["out.csv"])
 
     def test_roster_matches_exact_alias_only_and_excludes_judge_email(self):
         with TemporaryDirectory() as tmp:
@@ -70,9 +89,9 @@ class ReviewTests(unittest.TestCase):
             observation("Cameron", 24, 0, 1200), observation("Drew", 300, 0, 330),
         ], {}, set())
         rows_b = review.prepare_rows([observation("Alex", 1008, 0, 1500)], {}, set())
-        self.assertEqual([r["name"] for r in review.shortlist(rows, 2)], ["Alex", "Bailey"])
+        self.assertEqual([r["name"] for r in review.shortlist(rows, 2)], ["Alex", "Drew"])
         batch = review.batch_shortlist([(a, r) for r in rows] + [(b, r) for r in rows_b], 3)
-        self.assertEqual([r["name"] for r in batch], ["Alex", "Bailey", "Cameron"])
+        self.assertEqual([r["name"] for r in batch], ["Alex", "Drew", "Bailey"])
         self.assertEqual(batch[0]["source"], b)
 
     def test_csv_values_cannot_be_interpreted_as_formulas(self):

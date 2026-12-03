@@ -20,9 +20,8 @@ def scan_one(vid, entry, output):
         frames = Path(work) / "frames"
         data = scan_keyframes(Path(entry["path"]), LabelReader(engine, 58), overview_dir=frames)
         paths = sorted(frames.glob("*.jpg"))
-        times = data["overview_times"]
-        if len(paths) != len(times) or not paths:
-            raise RuntimeError("overview frames and timestamps don't align")
+        # Contact sheets are only a visual aid; a missing timestamp never fails the scan.
+        times = (list(data["overview_times"]) + [None] * len(paths))[:len(paths)]
         w, h, cols, chunk = 192, 108, 6, 48
         for page, start in enumerate(range(0, len(paths), chunk)):
             group = list(zip(paths[start:start + chunk], times[start:start + chunk]))
@@ -32,10 +31,15 @@ def scan_one(vid, entry, output):
                 x, y = i % cols * w, i // cols * (h + 17)
                 with Image.open(file) as frame:
                     board.paste(frame, (x, y))
-                draw.text((x + 3, y + h + 1), timestamp(round(t)), fill="white")
+                if t is not None:
+                    draw.text((x + 3, y + h + 1), timestamp(round(t)), fill="white")
             board.save(output / f"{vid}.overview-{page}.jpg", quality=87)
-    if data["track"][-1][0] < entry["duration_seconds"] - 15:
-        raise RuntimeError("scan stopped more than 15 seconds before the stated end")
+    if not data["track"]:
+        raise RuntimeError("no video frames could be read")
+    # Only keyframes are decoded, so the last one may sit a little before the end.
+    slack = max(30, 3 * (data.get("max_gap") or 0))
+    if data["track"][-1][0] < (entry["duration_seconds"] or 0) - slack:
+        raise RuntimeError(f"scan stopped more than {slack:.0f} seconds before the end (incomplete download?)")
     pending = output / f"{vid}.scan.tmp"
     pending.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     pending.replace(output / f"{vid}.scan.json")

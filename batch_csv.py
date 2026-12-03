@@ -20,7 +20,7 @@ def video_rows(source, title, auto, method, sightings=()):
             checked[name_key(name)].append((name, seconds, where))
     scanned = {
         name_key(row["name"]): row for row in auto
-        if not is_judge(row["name"]) and (row["samples"] >= 2 or name_key(row["name"]) in checked)
+        if not is_judge(row["name"]) and (row.get("samples", 0) >= 2 or name_key(row["name"]) in checked)
     }
     observations = []
     for key in checked.keys() | scanned.keys():
@@ -34,7 +34,7 @@ def video_rows(source, title, auto, method, sightings=()):
         observations.append({
             "name": sightings_for_name[0][0] if sightings_for_name else item["name"],
             "first": min(times), "last": max(times),
-            "visible_seconds": item["visible_seconds"] if item else 0,
+            "visible_seconds": float(item.get("visible_seconds") or 0) if item else 0,
             "measured": item is not None, "methods": sorted(methods),
             "checked": sorted({(second, where) for _, second, where in sightings_for_name}),
         })
@@ -63,4 +63,4 @@ def export(path, rows):
 
 
 def passes_visible_cutoff(seconds):
-    return seconds > THRESHOLD_SECONDS
+    return seconds >= THRESHOLD_SECONDS

@@ -2,7 +2,7 @@
 
 **Estimate who was visibly present in a Google Meet recording — and for how long — without an attendance export.**
 
-Paste a YouTube link, get a per-person table of visible speaker-tile time, first/last sighting links, and cumulative CSVs across recordings.
+Paste a YouTube link, get a per-person table of visible speaker-tile time, first/last sighting links, and cumulative CSVs across recordings. **The CSVs list only participants visible for at least 5 minutes in a recording** (anywhere in the video; they need not be there from the start).
 
 > This tool reads **name labels on sampled frames with OCR**. It is an estimate of on-screen visibility, not an attendance record. It cannot prove that someone joined, stayed, or left at a particular time.
 
@@ -10,9 +10,10 @@ Paste a YouTube link, get a per-person table of visible speaker-tile time, first
 
 ## Features
 
-- **Web interface** — paste a link, watch progress, view results, download CSVs.
+- **Bulk links** — paste many links at once (one per line or space-separated), or a whole **channel or playlist** link; filter by date and title, tick the videos you want, and scan them all in one go.
+- **Web interface** — watch batch progress, view results, download the summary, details and a zip of per-video CSVs.
 - **One-command CLI** — `meetpresence "https://youtu.be/VIDEOID"`.
-- **No media retained** — the video is downloaded temporarily and deleted immediately after the scan.
+- **No media retained** — each video is downloaded into its own temporary folder, which is deleted as soon as the scan finishes *or fails*. Leftovers from a killed run are swept on the next start.
 - **Cached scans** — re-running a link reuses the saved scan and downloads nothing.
 - **Judge exclusion** — configured staff/judge display names and roll prefixes are filtered out.
 - **Cumulative reporting** — every run merges all scanned records into one details table and one summary table.
@@ -61,16 +62,26 @@ meetpresence "https://youtu.be/VIDEOID"
 meetpresence "LINK1" "LINK2"
 meetpresence --list new-links.txt
 meetpresence --local recording.mp4
+
+# A whole channel (its Videos and Live tabs) or a playlist, with filters:
+meetpresence "https://www.youtube.com/@channel" --since 2026-10-01 --match TDS --dry-run   # just list
+meetpresence "https://www.youtube.com/@channel" --since 2026-10-01 --match TDS             # scan them
+meetpresence --report-only                                                                # rebuild CSVs offline
 ```
 
-`new-links.txt` is one YouTube link per line. Local files are never deleted.
+Channel videos are dated from the date in the title (e.g. "8th October 2026"), falling back to YouTube's approximate upload date. Upcoming and currently-live streams are skipped. Already-scanned videos are reused without downloading.
+
+`new-links.txt` holds links one per line or separated by spaces; channel and playlist links are expanded. Local files are never deleted.
 
 Every run rebuilds:
 
 | File | Contents |
 | --- | --- |
-| `~/Downloads/MeetPresence-details.csv` | One row per person per recording: name, visible roll, estimated minutes, evidence label, first/last sighting and timestamp links. |
-| `~/Downloads/MeetPresence-summary.csv` | One row per person/roll: total minutes, recordings seen, 15-minute result, strongest evidence. |
+| `~/Downloads/MeetPresence-details.csv` | One row per person per recording **where that person reached 5 minutes**: name, visible roll, estimated minutes, first/last sighting and timestamp links. |
+| `~/Downloads/MeetPresence-summary.csv` | One row per person/roll **who reached 5 minutes in at least one recording**: `videos_seen_any_duration`, `videos_present_5min_plus` (separate counts), the list of those videos with minutes, total minutes, strongest evidence. |
+| `~/Downloads/MeetPresence-per-video/NN YYYY-MM-DD Title [id].csv` | One file per recording (numbered by the session date in the title) with the people at or over 5 minutes in it and both counts. A recording with nobody qualifying gets a header-only file. |
+
+People seen for less than 5 minutes are shown on screen but never written to the CSVs.
 
 Both paths can be overridden with `--details` and `--summary`.
 
@@ -79,6 +90,9 @@ Both paths can be overridden with `--details` and `--summary`.
 | Option | Meaning |
 | --- | --- |
 | `--list FILE` | Read links from a file. |
+| `--since YYYY-MM-DD` | Channel/playlist: only sessions on or after this date. |
+| `--match TEXT` | Channel/playlist: only titles containing this text. |
+| `--dry-run` | List the videos that would be scanned, then stop. |
 | `--local FILE` | Scan a local video (repeatable). |
 | `--work DIR` | Scan/record cache directory (default `output/auto`). |
 | `--details FILE` | Details CSV path. |
@@ -86,8 +100,10 @@ Both paths can be overridden with `--details` and `--summary`.
 | `--seed FILE` | Earlier reviewed records to merge (default `output/reviewed_batch_12.json`). |
 | `--no-seed` | Report only recordings scanned by this tool. |
 | `--refresh` | Rescan even when a cached scan exists. |
-| `--keep-media` | Keep the temporary downloaded video (off by default). |
+| `--keep-media` | Keep the temporary downloaded video (off by default; for debugging only). |
 | `--exclude NAME` | Drop a bad OCR name (repeatable). |
+| `--per-video DIR` | Folder for the per-video CSVs. |
+| `--report-only` | Rebuild all CSVs from saved records, with no download or YouTube access. |
 
 ---
 
@@ -128,20 +144,15 @@ The web app allows one scan at a time (queue), so adding many links is safe. Res
 
 | Status | Meaning |
 | --- | --- |
-| `estimated_main_tile_at_least_15m` | Estimated visible main-tile time in this recording is at least 15 minutes. |
-| `sightings_at_least_15m_apart_only` | Two sightings are ≥15 minutes apart, but continuous presence is **not** proven. |
-| `no_readable_nonjudge_name_verified` | No usable non-judge name was read. |
+| `estimated_main_tile_at_least_5m` | Estimated visible main-tile time in this recording is at least 5 minutes. Only these rows are exported. |
 
 ### Cross-recording result
 
 | Result | Meaning |
 | --- | --- |
-| `yes_15m_in_one_recording` | At least one recording reached 15 estimated minutes. |
-| `yes_15m_cumulative_across_recordings_only` | Total crossed 15 minutes across recordings, but not in any single one. |
-| `not_proven_only_sightings_15m_apart` | Only far-apart sightings; no measured 15 minutes. |
-| `no` | Below threshold with no qualifying sighting gap. |
+| `yes_5m_in_one_recording` | At least one recording reached 5 estimated minutes (every exported summary row). |
 
-Minutes are rounded **down** for safety. A name is only published when it is readable in at least two samples (or has an independent visual sighting).
+The threshold is inclusive (5.00 minutes qualifies). A name is only published when it is readable in at least two samples (or has an independent visual sighting).
 
 ### Rolls and emails
 
@@ -153,7 +164,7 @@ Minutes are rounded **down** for safety. A name is only published when it is rea
 
 ## Privacy and responsible use
 
-- **Media is transient.** Downloads go to `output/auto/tmp` and are deleted after each scan, including on failure.
+- **Media is transient.** Downloads go to a per-scan folder under `output/auto/tmp` and are deleted after each scan, including on failure; the log prints `temporary video deleted`.
 - **Scans are local.** OCR runs on your machine. The only external request is the video download from YouTube.
 - **Participant CSVs are personal data.** They are written to `~/Downloads` and are **gitignored** here. Do not commit them.
 - **This is not attendance.** Do not use the output as proof of attendance, grading evidence, or disciplinary evidence without human verification.
@@ -199,7 +210,10 @@ Run `webapp.py` behind a reverse proxy with authentication and HTTPS. Avoid expo
 | --- | --- | --- |
 | `GET` | `/` | Web interface |
 | `GET` | `/healthz` | Health check |
-| `POST` | `/api/scan` | Queue a scan: `{"url": "https://youtu.be/…"}` |
+| `POST` | `/api/find` | Expand pasted links / channel / playlist: `{"text": "…"}` → videos with title and date |
+| `POST` | `/api/scan` | Queue scans: `{"urls": ["https://youtu.be/…", …]}` (or `{"url": …}`) |
+| `GET` | `/api/batch?ids=a,b` | Status and results of several scans |
+| `GET` | `/files/per-video.zip` | All per-video CSVs plus summary and details |
 | `GET` | `/api/jobs/<id>` | Job status, log lines, rows, overview URLs |
 | `GET` | `/api/jobs` | Recent jobs in this session |
 | `GET` | `/api/overview` | Cumulative counts and top rows |
@@ -234,7 +248,7 @@ Only YouTube video links are accepted by the web API; local paths are CLI-only.
 .venv/bin/python -m unittest -q
 ```
 
-The suite covers source parsing, judge exclusion, OCR cleanup, gap handling, roster matching, CSV formula escaping, and report aggregation.
+The suite covers source parsing, judge exclusion (including OCR variants), OCR cleanup, gap handling, the inclusive 5-minute threshold, CSV filtering, atomic CSV writes, skipping malformed records, and video deletion after successful, failed and interrupted scans.
 
 ---
 
@@ -259,7 +273,7 @@ The suite covers source parsing, judge exclusion, OCR cleanup, gap handling, ros
 - The default tile geometry targets this recording series (1280×720 Meet layout). Other layouts may need new areas.
 - Sampled frames estimate visibility; they do not capture exact join/leave events.
 - Cumulative totals combine recordings by display name/roll. A shared display name can merge two people; a changed name can split one person.
-- The 15-minute threshold is configurable in code (`THRESHOLD_SECONDS`), not in the UI.
+- The 5-minute threshold is one constant in code (`THRESHOLD_MINUTES` in `review.py`), not in the UI.
 
 ---
 
