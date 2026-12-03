@@ -8,7 +8,7 @@ case "$(uname -m)" in
   aarch64|arm64) arch=arm64 ;;
   *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
-curl -fL --retry 2 -o bin/cloudflared \
+curl -fsSL --retry 2 -o bin/cloudflared \
   "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$arch"
 chmod +x bin/cloudflared
 echo "saved bin/cloudflared"

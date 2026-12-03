@@ -13,3 +13,6 @@ output/*
 
 # OS noise
 .DS_Store
+
+# Generated web password (start-web.sh)
+.web-password

@@ -6,7 +6,10 @@ Run:
 """
 
 import argparse
+import base64
+import hmac
 import io
+import os
 import json
 import queue
 import re
@@ -29,6 +32,9 @@ from scan_link import (
 from session_report import MAIN_STATUS, QUALIFIED_COUNT, RESULT_FIELD, TIMES_SEEN, write_reports
 
 MAX_QUEUE = 300
+# When set, every page except /healthz asks for this password (HTTP Basic auth,
+# any user name). start-web.sh sets it whenever a public tunnel is opened.
+PASSWORD = os.environ.get("MEETPRESENCE_PASSWORD", "")
 MAX_LINKS = 500
 MAX_BODY = 512 * 1024
 ALLOWED_YOUTUBE = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtu.be"}
@@ -602,6 +608,26 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+    def authorized(self):
+        if not PASSWORD or urlparse(self.path).path == "/healthz":
+            return True
+        header = self.headers.get("Authorization") or ""
+        if header.startswith("Basic "):
+            try:
+                _, _, given = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+            except (ValueError, UnicodeDecodeError):
+                given = ""
+            if hmac.compare_digest(given.encode(), PASSWORD.encode()):
+                return True
+        body = b"Password required"
+        self.send_response(HTTPStatus.UNAUTHORIZED)
+        self.send_header("WWW-Authenticate", 'Basic realm="MeetPresence", charset="UTF-8"')
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
+
     def send_json(self, payload, status=HTTPStatus.OK):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
@@ -626,6 +652,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if not self.authorized():
+            return
         path = urlparse(self.path).path
         if path == "/":
             body = PAGE.replace("__T__", str(THRESHOLD_MINUTES)).encode("utf-8")
@@ -706,6 +734,8 @@ class Handler(BaseHTTPRequestHandler):
         return payload
 
     def do_POST(self):
+        if not self.authorized():
+            return
         path = urlparse(self.path).path
         if path not in {"/api/scan", "/api/find"}:
             self.send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
@@ -771,7 +801,8 @@ def main():
 
     threading.Thread(target=worker, daemon=True).start()
     server = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"MeetPresence running at http://{args.host}:{args.port}")
+    print(f"MeetPresence running at http://{args.host}:{args.port}"
+          + (" (password protected)" if PASSWORD else ""))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
