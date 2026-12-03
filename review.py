@@ -9,6 +9,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -20,7 +21,10 @@ from urllib.parse import parse_qs, urlparse
 
 
 ROOT = Path(__file__).resolve().parent
-THRESHOLD_SECONDS = 15 * 60
+# The project statement asks for participants present for at least 5 minutes.
+# Change only this number to change the threshold everywhere.
+THRESHOLD_MINUTES = 5
+THRESHOLD_SECONDS = THRESHOLD_MINUTES * 60
 CACHE_VERSION = 1
 # Display names and aliases are excluded from every report. Judge roll prefixes
 # are excluded when they appear on a tile or in a roster; staff email addresses
@@ -54,8 +58,16 @@ def is_judge(name):
         return True
     # Be conservative about possible OCR typos in judge names. Never use this
     # similarity check to assign an email or combine two participants.
-    return len(key) >= 10 and any(
+    if len(key) >= 10 and any(
         len(judge) >= 10 and SequenceMatcher(None, key, judge, autojunk=False).ratio() >= 0.90
+        for judge in JUDGE_NAMES
+    ):
+        return True
+    # Short OCR variants such as "Anand Se" for "Anand S": at most two extra or
+    # changed characters. "Anand Sharma" is a different person and stays.
+    return len(key) >= 5 and any(
+        len(judge) >= 5 and abs(len(key) - len(judge)) <= 2
+        and SequenceMatcher(None, key, judge, autojunk=False).ratio() >= 0.88
         for judge in JUDGE_NAMES
     )
 
@@ -87,7 +99,7 @@ class Source:
     local_path: Path | None = None
 
     def link(self, second):
-        return f"{self.value}&t={second}s" if self.local_path is None else ""
+        return f"{self.value}&t={max(0, int(round(float(second or 0))))}s" if self.local_path is None else ""
 
 
 def parse_source(value, base):
@@ -185,17 +197,17 @@ def sample_names(labels, step):
 
 
 def evidence(row):
-    if row["visible_seconds"] > THRESHOLD_SECONDS:
-        return "estimated_on_screen_over_15m"
-    if row["last"] - row["first"] > THRESHOLD_SECONDS:
-        return "sightings_over_15m_apart_only"
+    if row["visible_seconds"] >= THRESHOLD_SECONDS:
+        return f"estimated_on_screen_at_least_{THRESHOLD_MINUTES}m"
+    if row["last"] - row["first"] >= THRESHOLD_SECONDS:
+        return f"sightings_at_least_{THRESHOLD_MINUTES}m_apart_only"
     return "seen_but_threshold_not_shown"
 
 
 def evidence_rank(row):
     return (
-        -int(row["visible_seconds"] > THRESHOLD_SECONDS),
-        -int(row["last"] - row["first"] > THRESHOLD_SECONDS),
+        -int(row["visible_seconds"] >= THRESHOLD_SECONDS),
+        -int(row["last"] - row["first"] >= THRESHOLD_SECONDS),
         -row["visible_seconds"],
         -(row["last"] - row["first"]),
         name_key(row["name"]),
@@ -413,6 +425,7 @@ def inspect_source(source, args, reader, areas):
 
 
 def timestamp(seconds):
+    seconds = max(0, int(round(float(seconds or 0))))
     return f"{seconds // 3600:02}:{seconds % 3600 // 60:02}:{seconds % 60:02}"
 
 
@@ -435,17 +448,28 @@ def csv_cell(value):
 
 
 def write_csv(path, fields, rows):
-    with path.open("w", newline="", encoding="utf-8-sig") as handle:
-        writer = csv.DictWriter(handle, fields)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({key: csv_cell(value) for key, value in row.items()})
+    """Write atomically: readers never see a half-written CSV."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile(
+        "w", newline="", encoding="utf-8-sig", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False,
+    )
+    try:
+        with handle:
+            writer = csv.DictWriter(handle, fields, extrasaction="ignore")
+            writer.writeheader()
+            for row in rows:
+                writer.writerow({key: csv_cell(value) for key, value in row.items()})
+        os.replace(handle.name, path)
+    except BaseException:
+        Path(handle.name).unlink(missing_ok=True)
+        raise
 
 
 NAME_FIELDS = ("video", "name", "email", "display_name", "estimated_on_screen_minutes",
                "first_seen", "last_seen", "first_seen_link", "last_seen_link", "samples", "evidence")
 PANEL_FIELDS = ("video", "first_seen", "last_seen", "link")
-RUN_FIELDS = ("video", "status", "names_found", "over_15m_on_screen", "shortlisted", "subtitles", "note")
+RUN_FIELDS = ("video", "status", "names_found", "at_least_threshold_on_screen", "shortlisted", "subtitles", "note")
 
 
 def main():
@@ -502,7 +526,7 @@ def main():
                 rows = prepare_rows(saved["names"], roster, blocked, args.min_samples)
                 chosen = shortlist(rows, args.top)
                 batch_entries.extend((source, row) for row in rows)
-                over = sum(evidence(row) == "estimated_on_screen_over_15m" for row in rows)
+                over = sum(row["visible_seconds"] >= THRESHOLD_SECONDS for row in rows)
                 all_names.extend(csv_row(source, row) for row in rows)
                 all_shortlisted.extend(csv_row(source, row) for row in chosen)
                 all_panels.extend(
@@ -511,7 +535,7 @@ def main():
                 )
                 if not rows:
                     note = (note + " No readable non-judge names; check the layout or try --area.").strip()
-                print(f"  {len(rows)} names, {over} estimated over 15 min on screen, {len(chosen)} shortlisted", flush=True)
+                print(f"  {len(rows)} names, {over} estimated at least {THRESHOLD_MINUTES} min on screen, {len(chosen)} shortlisted", flush=True)
             except (OSError, RuntimeError) as exc:
                 failed = True
                 status, rows, chosen, over = "failed", [], [], 0
@@ -519,7 +543,7 @@ def main():
                 print(f"  Skipped video: {exc}", file=sys.stderr)
             summary.append({
                 "video": source.value, "status": status, "names_found": len(rows),
-                "over_15m_on_screen": over, "shortlisted": len(chosen), "subtitles": captions, "note": note,
+                "at_least_threshold_on_screen": over, "shortlisted": len(chosen), "subtitles": captions, "note": note,
             })
             write_csv(args.output / "names.csv", NAME_FIELDS, all_names)
             write_csv(args.output / "shortlist.csv", NAME_FIELDS, all_shortlisted)
