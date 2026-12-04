@@ -16,3 +16,7 @@ output/*
 
 # Generated web password (start-web.sh)
 .web-password
+
+# bridge (./meetpresence bridge) results and private inputs
+bridge-out/
+bridge-data/

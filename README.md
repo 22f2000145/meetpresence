@@ -17,14 +17,15 @@ Paste one link, many links, or a whole YouTube channel. MeetPresence downloads e
 5. [Share it with a Cloudflare tunnel](#share-it-with-a-cloudflare-tunnel)
 6. [Use the web app](#use-the-web-app)
 7. [Use the command line](#use-the-command-line)
-8. [Output files](#output-files)
-9. [How presence is measured](#how-presence-is-measured)
-10. [Excluding staff](#excluding-staff)
-11. [Privacy and safety](#privacy-and-safety)
-12. [Troubleshooting](#troubleshooting)
-13. [Configuration reference](#configuration-reference)
-14. [Project layout](#project-layout)
-15. [Tests](#tests)
+8. [Combine with other sources (bridge)](#combine-with-other-sources-bridge)
+9. [Output files](#output-files)
+10. [How presence is measured](#how-presence-is-measured)
+11. [Excluding staff](#excluding-staff)
+12. [Privacy and safety](#privacy-and-safety)
+13. [Troubleshooting](#troubleshooting)
+14. [Configuration reference](#configuration-reference)
+15. [Project layout](#project-layout)
+16. [Tests](#tests)
 
 ---
 
@@ -156,6 +157,56 @@ Password: 6sRJri3Ua0Ak   (any user name)
 Each run prints, per video, the names found with their minutes, and at the end the cumulative totals and where the CSVs were written. The exit code is `0` when every video succeeded and `1` if any was skipped or failed.
 
 **Recommended:** add `--no-seed` unless you maintain your own seed file (see the options table).
+
+---
+
+## Combine with other sources (bridge)
+
+The OCR only reads names on screen, so quiet students with the camera off can be missed. `./meetpresence bridge`
+(`bridge.py`, standard library only) merges MeetPresence results with other evidence and writes one answer for
+the P2 **Attendance** question (at least 15 of the 20 sessions, 1 Oct – 1 Dec 2026, 5+ minutes each).
+
+| Source | What it gives | Flag |
+| --- | --- | --- |
+| MeetPresence CSVs | Per-video CSVs and `MeetPresence-summary.csv` | `--meetpresence DIR` (default `~/Downloads`) |
+| [sanand0/talks](https://github.com/sanand0/talks) | Who spoke and who typed in the Meet chat, with timestamps (Ideation sessions) | `--talks DIR` |
+| Any other CSV (TA repos, Discourse, notes) | `session_date,session_title,name,email,roll,minutes,gap_minutes,source` | `--extra CSV` |
+| Your corrections | `alias,canonical,email`: force a merge or give an email | `--aliases CSV` |
+
+Templates: `examples/bridge-extra.example.csv`, `examples/bridge-aliases.example.csv`.
+
+```bash
+git clone --depth 1 https://github.com/sanand0/talks ../talks
+./meetpresence bridge \
+  --meetpresence "/mnt/c/Users/<you>/OneDrive/Desktop/MeetPresence" \
+  --talks ../talks --aliases bridge-data/aliases.csv
+```
+
+It prints who qualifies, who is close, and first names it couldn't place. Results go to `bridge-out/`
+(git-ignored):
+
+- `answer.txt`: one email per line, for `/answer attendance`
+- `matrix.csv`: person × session, each cell `P`, `L`, `S` or blank
+- `evidence.csv`: every sighting behind each cell
+- `merges.csv`: every name merge and the rule behind it
+
+| Level | Meaning |
+| --- | --- |
+| `P` proven | At least `--min-minutes` measured (OCR main-tile time, or a chat/speech span that long) |
+| `L` likely | First and last sighting at least `--min-minutes` apart |
+| `S` seen | Present, duration unknown |
+
+`--count P|L|S` sets the weakest level that counts a session (default `L`). Other options: `--since`, `--until`,
+`--min-sessions` (15), `--min-minutes` (5), `--expect` (20, warns if the session count differs), `--near`,
+`--keep-staff`, `--out`.
+
+Names merge by exact name, roll number, email, the aliases file, a first name that fits only one full name
+(`Preethi` → `Preethi Sivaramakrishnan`) and close spellings (`Sushmitha` / `Susmita`). A first name that
+fits more than one person is not merged and is listed as ambiguous. Staff are dropped with the same rules as
+the scanner (`review.py`). A qualifying student without an email shows as `NO EMAIL`: add it in the aliases
+file. Keep real inputs in `bridge-data/` (git-ignored).
+
+Before using a bot try: check that it reports **20 sessions** and read `merges.csv`.
 
 ---
 
@@ -344,6 +395,8 @@ Only YouTube links are accepted by the web app; local files are command-line onl
 | `batch_scan.py` | Runs one scan and makes the overview contact sheets. |
 | `keyframes.py` | Keyframe decoding, OCR per frame, roll numbers. |
 | `review.py` | OCR cleanup, staff exclusion, threshold, CSV writing. |
+| `bridge.py` | `./meetpresence bridge`: merges MeetPresence CSVs, sanand0/talks and extra CSVs into one attendance answer. |
+| `examples/bridge-*.example.csv` | Templates for `--extra` and `--aliases`. |
 | `download-tessdata.sh`, `download-cloudflared.sh` | Fetch the OCR model and tunnel client. |
 | `test_*.py` | Tests. |
 | `output/reviewed_batch_12.example.json` | Empty seed-file template. |

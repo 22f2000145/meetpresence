@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 # MeetPresence command line: paste a link, get the result.
+#   ./meetpresence bridge ...   combine MeetPresence CSVs with other sources (bridge.py)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
+PY=.venv/bin/python
+[ -x "$PY" ] || PY=python3
+if [ "${1:-}" = "bridge" ]; then
+  shift
+  exec "$PY" bridge.py "$@"
+fi
 exec .venv/bin/python scan_link.py "$@"
